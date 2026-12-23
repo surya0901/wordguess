@@ -1,5 +1,7 @@
 # Wordguess
 
+**[Live demo](https://surya0901.github.io/wordguess/)** Runs this repository's own Python in the browser with [Pyodide](https://pyodide.org).
+
 A five letter word game for the terminal. Six guesses, coloured feedback after each one, and an on screen keyboard that tracks what you have learned.
 
 ```

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wordguess</title>
+    <meta name="description" content="A five letter word game" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%234f7d4a'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="demo/demo.css" />
+    <style>
+      :root { --accent: #4f7d4a; }
+      main { max-width: 28rem; }
+      .board { display: grid; gap: 5px; width: min(100%, 19rem); margin: 0 auto; }
+      .line { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+      .tile { display: grid; place-items: center; aspect-ratio: 1; border: 2px solid var(--line); border-radius: 6px; background: var(--panel); font: 700 1.6rem/1 var(--serif); text-transform: uppercase; }
+      .tile.full { border-color: #a9a298; }
+      .hit { background: #4f7d4a; border-color: #4f7d4a; color: #fff; }
+      .near { background: #c98a1e; border-color: #c98a1e; color: #fff; }
+      .miss { background: #8b857c; border-color: #8b857c; color: #fff; }
+      .status { text-align: center; }
+      .keys { display: grid; gap: 6px; }
+      .keys div { display: flex; justify-content: center; gap: 5px; }
+      .key { flex: 1; max-width: 2.6rem; height: 3rem; padding: 0; border: 0; border-radius: 6px; background: #e6e0d6; font-weight: 600; text-transform: uppercase; touch-action: manipulation; }
+      .key.wide { flex: 1.6; max-width: 4rem; font-size: 0.75rem; }
+      .key.hit { background: #4f7d4a; } .key.near { background: #c98a1e; } .key.miss { background: #8b857c; }
+      .after { justify-content: center; margin-top: 1rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Wordguess</h1>
+      <p class="lede">Six tries to find a five letter word. Green is the right letter in the right place, amber is the right letter somewhere else.</p>
+      <div id="board" class="board" role="img" aria-label="Your guesses"></div>
+      <p id="status" class="status" role="status"></p>
+      <div id="keys" class="keys"></div>
+      <div class="row after">
+        <button id="new" type="button" class="plain" disabled>New word</button>
+        <button id="left" type="button" class="plain" disabled>How many words are left?</button>
+      </div>
+      <footer>The rules and scoring are the project's own Python, running in your browser with Pyodide. <a href="https://github.com/surya0901/wordguess">Source on GitHub</a></footer>
+    </main>
+    <script type="module">
+      import { startPython, reason } from './demo/python.js';
+
+      const $ = (id) => document.getElementById(id);
+      const say = (text, bad = false) => {
+        $('status').textContent = text;
+        $('status').classList.toggle('bad', bad);
+      };
+
+      let python;
+      try {
+        python = await startPython({ files: ['wordguess/__init__.py', 'wordguess/core.py', 'wordguess/words.py'], onStatus: say });
+      } catch (error) {
+        say(`Python could not start: ${error.message}. Check your connection and reload.`, true);
+        throw error;
+      }
+
+            const api = python.runPython(`
+      import datetime, json, random
+      from wordguess.core import Game, daily_word
+      from wordguess.words import WORDS as RAW
+
+      WORDS = RAW.split() if isinstance(RAW, str) else list(RAW)
+      game = None
+
+      def start(iso_day):
+          """Today's word first, a random one after that."""
+          global game
+          answer = daily_word(WORDS, datetime.date.fromisoformat(iso_day)) if iso_day else random.choice(WORDS)
+          game = Game(answer, WORDS)
+
+      def guess(word):
+          game.guess(word)
+          return state()
+
+      def state():
+          return json.dumps({
+              "rows": [[w, [m.value for m in marks]] for w, marks in game.history],
+              "keys": {k: m.value for k, m in game.keyboard().items()},
+              "won": game.won, "over": game.over,
+              "answer": game.answer if game.over else None,
+          })
+
+      def left():
+          return len(game.candidates())
+
+      {"start": start, "guess": guess, "left": left}
+      `).toJs({ dict_converter: Object.fromEntries });
+
+            let typed = '';
+            let state = { rows: [], keys: {}, over: false };
+
+            const keyboard = ['qwertyuiop', 'asdfghjkl', '>zxcvbnm<'];
+            for (const row of keyboard) {
+              const line = document.createElement('div');
+              for (const k of row) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'key';
+                b.dataset.key = k;
+                b.textContent = k;
+                if (k === '>') { b.textContent = 'Enter'; b.classList.add('wide'); }
+                if (k === '<') { b.textContent = '⌫'; b.classList.add('wide'); b.setAttribute('aria-label', 'Delete'); }
+                b.addEventListener('click', () => press(k === '>' ? 'Enter' : k === '<' ? 'Backspace' : k));
+                line.append(b);
+              }
+              $('keys').append(line);
+            }
+
+            function draw() {
+              $('board').textContent = '';
+              for (let r = 0; r < 6; r += 1) {
+                const line = document.createElement('div');
+                line.className = 'line';
+                const [word, marks] = state.rows[r] ?? [r === state.rows.length && !state.over ? typed : '', []];
+                for (let i = 0; i < 5; i += 1) {
+                  const tile = document.createElement('span');
+                  tile.className = `tile ${marks[i] ?? (word[i] ? 'full' : '')}`;
+                  tile.textContent = word[i] ?? '';
+                  line.append(tile);
+                }
+                $('board').append(line);
+              }
+              for (const b of document.querySelectorAll('.key')) {
+                b.classList.remove('hit', 'near', 'miss');
+                if (state.keys[b.dataset.key]) b.classList.add(state.keys[b.dataset.key]);
+              }
+              $('left').disabled = state.over || state.rows.length === 0;
+            }
+
+            function press(key) {
+              if (state.over) return;
+              if (key === 'Backspace') typed = typed.slice(0, -1);
+              else if (key === 'Enter') {
+                try {
+                  state = JSON.parse(api.guess(typed));
+                  typed = '';
+                  say(state.won ? `Got it in ${state.rows.length}.` : state.over ? `The word was ${state.answer.toUpperCase()}.` : '');
+                } catch (error) {
+                  say(reason(error), true);
+                }
+              } else if (/^[a-z]$/i.test(key) && typed.length < 5) {
+                typed += key.toLowerCase();
+                say('');
+              }
+              draw();
+            }
+
+            function start(day) {
+              api.start(day);
+              state = { rows: [], keys: {}, over: false };
+              typed = '';
+              say(day ? "This is today's word." : 'A random word.');
+              draw();
+            }
+
+            document.addEventListener('keydown', (event) => {
+              if (event.metaKey || event.ctrlKey || event.altKey) return;
+              if (event.key === 'Enter' && event.target.closest('button')) return;
+              press(event.key);
+            });
+            $('new').disabled = false;
+            $('new').addEventListener('click', () => { start(''); $('new').blur(); });
+            $('left').addEventListener('click', () => { const n = api.left(); say(`${n} ${n === 1 ? 'word fits' : 'words fit'} everything so far.`); $('left').blur(); });
+            const now = new Date();
+            start(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`);
+    </script>
+  </body>
+</html>
